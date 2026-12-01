@@ -1,0 +1,14 @@
+node_modules/
+.nuxt/
+.nuxt-build/
+.output/
+.data/
+.vercel/
+.env
+.env.*
+!.env.example
+.diagnostics-indicator-local/
+.diagnostics-local-only/
+local-settings*.json
+*.local.json
+*.report.json

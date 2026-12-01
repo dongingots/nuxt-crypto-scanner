@@ -1,0 +1,13 @@
+node_modules/
+.nuxt/
+.nuxt-build/
+.output/
+.data/
+.diagnostics-indicator-local/
+.diagnostics-local-only/
+tests/
+local-settings*.json
+*.local.json
+*.report.json
+.env
+.env.*
