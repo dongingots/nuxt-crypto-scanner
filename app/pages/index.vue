@@ -2,6 +2,7 @@
 import type { Settings } from "../../server/utils/indicators";
 import type { PreparedScan, SymbolOutcome } from "../utils/scan-types";
 import { runSequentialBatches, scanStatus } from "../utils/batch-runner";
+import { DEFAULT_SETTINGS, restoreStoredSettings } from "../utils/strategy-settings";
 import {
   formatSymbolIssues,
   inspectManifestSymbols,
@@ -18,6 +19,7 @@ type Result = {
   ema200: number | null;
   haOpen: number | null;
   haClose: number | null;
+  haIncreasePercent: number | null;
   volume: number | null;
   volumeSma: number | null;
   rsi14: number | null;
@@ -39,12 +41,7 @@ type CompletedScan = {
   outcomes: SymbolOutcome[];
   completedAt: string;
 };
-const defaults: Settings = {
-  minimumTurnover: 250000,
-  maximumCoinPrice: 10,
-  emaFilterEnabled: true,
-  rsiMaximum: 65,
-};
+const defaults: Settings = DEFAULT_SETTINGS;
 const settings = reactive({ ...defaults });
 const active = ref<ScanState | null>(null),
   previousCompleted = ref<CompletedScan | null>(null),
@@ -54,10 +51,7 @@ const active = ref<ScanState | null>(null),
 const storageKey = "bybit-scanner-settings-v1";
 onMounted(() => {
   try {
-    Object.assign(settings, {
-      ...defaults,
-      ...JSON.parse(localStorage.getItem(storageKey) || "{}"),
-    });
+    Object.assign(settings, restoreStoredSettings(JSON.parse(localStorage.getItem(storageKey) || "{}")));
   } catch {
     Object.assign(settings, defaults);
   }
@@ -98,6 +92,7 @@ const results = computed(() =>
         ema200: null,
         haOpen: null,
         haClose: null,
+        haIncreasePercent: null,
         volume: null,
         volumeSma: null,
         rsi14: null,
@@ -300,6 +295,7 @@ const shortReason = (reason: string) =>
       ema_100_not_above_ema_200: "EMA 100 below EMA 200",
       latest_heikin_ashi_not_green: "Heikin Ashi candle red",
       volume_not_above_sma: "Volume below SMA 20",
+      heikin_ashi_increase_below_minimum: "HA increase below minimum",
       rsi_above_maximum: "RSI above maximum",
       rsi_not_above_sma: "RSI below its SMA",
       insufficient_rsi_history: "Insufficient RSI history",
@@ -427,6 +423,21 @@ const activeSettings = computed(
           </div>
           <label class="block border-t border-white/[.06] pt-4"
             ><span class="mb-2 flex justify-between text-xs text-slate-300"
+              >Minimum Heikin Ashi Increase (%)
+              <span class="text-slate-600">4H</span></span
+            ><input
+              v-model.number="settings.minimumHeikinAshiIncrease"
+              type="number"
+              min="0"
+              max="1000000"
+              step="0.01"
+              class="setting-input"
+            /><span class="mt-1.5 block text-[10px] text-slate-600"
+              >Latest closed green Heikin Ashi candle</span
+            ></label
+          >
+          <label class="block border-t border-white/[.06] pt-4"
+            ><span class="mb-2 flex justify-between text-xs text-slate-300"
               >RSI (14) Maximum · 4H
               <span class="text-slate-600">0 – 100</span></span
             ><input
@@ -479,6 +490,9 @@ const activeSettings = computed(
               busy ||
               settings.minimumTurnover < 0 ||
               settings.maximumCoinPrice <= 0 ||
+              !Number.isFinite(settings.minimumHeikinAshiIncrease) ||
+              settings.minimumHeikinAshiIncrease < 0 ||
+              settings.minimumHeikinAshiIncrease > 1000000 ||
               settings.rsiMaximum < 0 ||
               settings.rsiMaximum > 100
             "
@@ -624,6 +638,11 @@ const activeSettings = computed(
             <b class="font-medium text-slate-300">{{
               activeSettings.emaFilterEnabled ? "ON" : "OFF"
             }}</b></span
+          ><span
+            >HA increase ≥
+            <b class="font-mono font-medium text-slate-300"
+              >{{ activeSettings.minimumHeikinAshiIncrease }}%</b
+            ></span
           ><span
             >RSI max
             <b class="font-mono font-medium text-slate-300">{{
@@ -776,6 +795,7 @@ const activeSettings = computed(
                   <th class="px-3 py-3 font-medium">Last price</th>
                   <th class="px-3 py-3 font-medium">24H turnover</th>
                   <th class="px-3 py-3 font-medium">EMA 100 / 200</th>
+                  <th class="px-3 py-3 font-medium">HA increase</th>
                   <th class="px-3 py-3 font-medium">Volume / SMA20</th>
                   <th class="px-3 py-3 font-medium">RSI / SMA14</th>
                   <th class="px-5 py-3 font-medium">Signal</th>
@@ -807,6 +827,9 @@ const activeSettings = computed(
                       >{{ money(row.ema100) }} /
                       {{ money(row.ema200) }}</template
                     >
+                  </td>
+                  <td class="px-3 py-3.5 font-mono text-[10px] text-slate-400">
+                    {{ row.haIncreasePercent?.toFixed(2) ?? "—" }}%
                   </td>
                   <td class="px-3 py-3.5 font-mono text-[10px] text-slate-400">
                     {{ money(row.volume) }} / {{ money(row.volumeSma) }}

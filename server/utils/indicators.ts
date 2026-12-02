@@ -1,7 +1,8 @@
 export interface Candle { timestamp: number; open: number; high: number; low: number; close: number; volume: number }
-export interface Settings { minimumTurnover: number; maximumCoinPrice: number; emaFilterEnabled: boolean; rsiMaximum: number }
+export interface Settings { minimumTurnover: number; maximumCoinPrice: number; emaFilterEnabled: boolean; rsiMaximum: number; minimumHeikinAshiIncrease: number }
 export interface Evaluation {
   ema100: number | null; ema200: number | null; haOpen: number | null; haClose: number | null
+  haIncreasePercent: number | null
   volume: number | null; volumeSma: number | null; rsi14: number | null; rsiSma14: number | null
   qualified: boolean; reasons: string[]
 }
@@ -81,15 +82,19 @@ export function evaluate(candles: Candle[], settings: Settings): Evaluation {
   const emasEnabled = settings.emaFilterEnabled
   const ema100 = emasEnabled ? ema(closes, 100) : null, ema200 = emasEnabled ? ema(closes, 200) : null
   const ha = heikinAshi(candles).at(-1), volumeSma = recentVolumes.length === 20 ? recentVolumes.reduce((a, b) => a + b, 0) / 20 : null
+  const haIncreasePercent = ha && Number.isFinite(ha.open) && ha.open > 0 && Number.isFinite(ha.close)
+    ? ((ha.close - ha.open) / ha.open) * 100
+    : null
   const rsi = rsiValues(closes), rsi14 = rsi?.at(-1) ?? null
   const recentRsi = rsi?.slice(-14) ?? [], rsiSma14 = recentRsi.length === 14 ? recentRsi.reduce((a, b) => a + b, 0) / 14 : null
   const reasons: string[] = []
   if (emasEnabled && !(ema100 !== null && ema200 !== null && ema100 > ema200)) reasons.push('ema_100_not_above_ema_200')
   if (!(ha && ha.close > ha.open)) reasons.push('latest_heikin_ashi_not_green')
+  if (!(haIncreasePercent !== null && haIncreasePercent >= settings.minimumHeikinAshiIncrease)) reasons.push('heikin_ashi_increase_below_minimum')
   if (!(volumeSma !== null && candles.at(-1)!.volume > volumeSma)) reasons.push('volume_not_above_sma')
   if (rsi14 === null) reasons.push('insufficient_rsi_history')
   else if (rsi14 > settings.rsiMaximum) reasons.push('rsi_above_maximum')
   if (rsiSma14 === null) reasons.push('insufficient_rsi_sma_history')
   else if (rsi14 !== null && rsi14 <= rsiSma14) reasons.push('rsi_not_above_sma')
-  return { ema100, ema200, haOpen: ha?.open ?? null, haClose: ha?.close ?? null, volume: candles.at(-1)?.volume ?? null, volumeSma, rsi14, rsiSma14, qualified: reasons.length === 0, reasons }
+  return { ema100, ema200, haOpen: ha?.open ?? null, haClose: ha?.close ?? null, haIncreasePercent, volume: candles.at(-1)?.volume ?? null, volumeSma, rsi14, rsiSma14, qualified: reasons.length === 0, reasons }
 }

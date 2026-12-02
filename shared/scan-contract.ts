@@ -25,6 +25,7 @@ export function parseSettings(input: unknown): Settings {
     maximumCoinPrice: readNumber('maximumCoinPrice', 10, 0.00000001, 1e12),
     emaFilterEnabled,
     rsiMaximum: readNumber('rsiMaximum', 65, 0, 100),
+    minimumHeikinAshiIncrease: readNumber('minimumHeikinAshiIncrease', 5, 0, 1e6),
   }
 }
 

@@ -45,7 +45,7 @@ describe('Laravel indicator parity', () => {
   it('requires the RSI maximum and RSI above its own 14-value SMA', () => {
     const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 10 + i, high: 11 + i, low: 9 + i, close: 10 + i, volume: 100 }))
     candles[candles.length - 1] = { ...candles.at(-1)!, open: 408, high: 411, low: 407, close: 410, volume: 200 }
-    const out = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65 })
+    const out = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 })
     expect(out.rsi14).toBe(100)
     expect(out.qualified).toBe(false)
     expect(out.reasons).toContain('rsi_above_maximum')
@@ -54,14 +54,71 @@ describe('Laravel indicator parity', () => {
   it('qualifies only when RSI is at the maximum and above its RSI SMA', () => {
     const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 101, low: 99, close: 100 + Math.sin(i / 4), volume: i === 399 ? 200 : 100 }))
     // Set deterministic smooth gains/losses, then independently compare the mandatory predicate.
-    const output = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65 })
+    const output = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 })
     expect(output.rsi14).not.toBeNull()
     expect(output.rsiSma14).not.toBeNull()
     expect(output.qualified).toBe((output.rsi14! <= 65) && (output.rsi14! > output.rsiSma14!))
   })
 
+  it('requires a green latest closed HA candle with at least a 5% open-to-close increase', () => {
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5 }
+    const interval = 14_400_000
+    const makeCandles = (increase: number, lastOpen = 100, forming = false): Candle[] => {
+      const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({
+        timestamp: i * interval, open: 100, high: 100.1, low: 99.9, close: 100, volume: 100,
+      }))
+      // Keep the prior HA open at 100 while setting the preceding HA close to 100.
+      // A symmetric high/low preserves the requested HA close exactly.
+      const haClose = lastOpen * (1 + increase / 100)
+      candles[399] = { ...candles[399]!, open: haClose, high: haClose, low: haClose, close: haClose, volume: 200 }
+      if (forming) candles.push({ timestamp: 400 * interval, open: 100, high: 100, low: 100, close: 100, volume: 100 })
+      return candles
+    }
+    for (const [increase, expected] of [[5, true], [5.01, true], [4.99, false]] as const) {
+      const result = evaluate(makeCandles(increase), settings)
+      expect(result.haIncreasePercent).toBeCloseTo(increase, 8)
+      expect(result.reasons.includes('heikin_ashi_increase_below_minimum')).toBe(!expected)
+    }
+    expect(evaluate(makeCandles(5), settings).haIncreasePercent).toBe(5)
+    expect(evaluate(makeCandles(5, 100, true), settings).haIncreasePercent).toBe(-2.4390243902439024)
+    expect(evaluate(makeCandles(7.26), { ...settings, minimumHeikinAshiIncrease: 7.25 }).reasons).not.toContain('heikin_ashi_increase_below_minimum')
+    expect(evaluate(makeCandles(7.24), { ...settings, minimumHeikinAshiIncrease: 7.25 }).reasons).toContain('heikin_ashi_increase_below_minimum')
+  })
+
+  it('requires a green HA candle and safely rejects zero or invalid HA opens', () => {
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5 }
+    const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 100, low: 100, close: 100, volume: 100 }))
+    // This final candle creates a red HA body despite an absolute-looking move.
+    candles[399] = { ...candles[399]!, open: 90, high: 110, low: 90, close: 90, volume: 200 }
+    const red = evaluate(candles, settings)
+    expect(red.haClose).toBeLessThan(red.haOpen!)
+    expect(red.reasons).toContain('latest_heikin_ashi_not_green')
+    expect(red.qualified).toBe(false)
+
+    const zeroOpen = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 100, low: 100, close: 100, volume: 100 }))
+    zeroOpen[399] = { ...zeroOpen[399]!, open: -100, high: -100, low: -100, close: -100 }
+    const invalid = evaluate(zeroOpen, settings)
+    expect(invalid.haIncreasePercent).toBe(-200)
+    expect(invalid.haOpen).toBe(100)
+    expect(invalid.reasons).toContain('heikin_ashi_increase_below_minimum')
+    expect(invalid.qualified).toBe(false)
+  })
+
+  it('preserves EMA, volume, RSI, green HA, and 400 candle requirements', () => {
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: true, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 }
+    const flat: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 100, low: 100, close: 100, volume: 100 }))
+    const result = evaluate(flat, settings)
+    expect(result.reasons).toContain('ema_100_not_above_ema_200')
+    expect(result.reasons).toContain('volume_not_above_sma')
+    expect(result.rsi14).toBe(50)
+    expect(result.reasons).toContain('rsi_not_above_sma')
+    const short = flat.slice(0, 14)
+    expect(evaluate(short, settings).reasons).toContain('insufficient_rsi_history')
+    expect(evaluate(short, settings).qualified).toBe(false)
+  })
+
   it('does not qualify invalid or insufficient close history', () => {
-    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65 }
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 }
     const short: Candle[] = Array.from({ length: 20 }, (_, i) => ({ timestamp: i, open: 1, high: 2, low: 1, close: 1 + i / 10, volume: 100 }))
     expect(evaluate(short, settings).qualified).toBe(false)
     const invalid = [...short, { timestamp: 20, open: 0, high: 2, low: 1, close: 1, volume: 200 }]
