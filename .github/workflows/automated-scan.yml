@@ -27,8 +27,14 @@ jobs:
           endpoint="${VERCEL_SCAN_URL%/}/api/scan/automated"
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
-          curl --fail-with-body --silent --show-error --max-time 330 \
-            --request POST "$endpoint" \
-            --header "Authorization: Bearer $SCAN_CRON_SECRET" \
-            --output "$response_file"
+          curl_exit=0
+          http_status="$(curl --silent --show-error --max-time 330 --request POST "$endpoint" --header "Authorization: Bearer $SCAN_CRON_SECRET" --output "$response_file" --write-out '%{http_code}')" || curl_exit=$?
+          if [ "$curl_exit" -ne 0 ]; then
+            echo "Automated scan request failed before receiving a usable HTTP response." >&2
+            exit "$curl_exit"
+          fi
+          if [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+            node -e 'const fs = require("node:fs"); const httpStatus = process.argv[2]; let body; try { body = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { console.error("Automated scan request failed with HTTP " + httpStatus + "; response was not valid JSON."); process.exit(0); } const text = value => typeof value === "string" ? value.slice(0, 500) : undefined; const count = value => Array.isArray(value) ? value.length : typeof value === "number" && Number.isFinite(value) ? value : undefined; const symbols = value => Array.isArray(value) ? value.filter(item => typeof item === "string").slice(0, 50) : undefined; const diagnostic = { httpStatus, status: text(body?.status), reason: text(body?.reason), evaluated: count(body?.evaluated), insufficientHistory: count(body?.insufficientHistory), failed: count(body?.failed), qualified: count(body?.qualified), failureSummary: text(body?.failureSummary), failedSymbols: symbols(body?.failedSymbols), unresolvedSymbols: symbols(body?.unresolvedSymbols) }; console.error(JSON.stringify(Object.fromEntries(Object.entries(diagnostic).filter(([, value]) => value !== undefined))));' "$response_file" "$http_status"
+            exit 1
+          fi
           node -e 'const fs = require("node:fs"); let body; try { body = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { throw new Error("Automated scan response was not valid JSON."); } if (body.status !== "COMPLETE") throw new Error(`Automated scan did not complete: ${body.status ?? "missing status"}.`); console.log(JSON.stringify({ status: body.status, scanId: body.scanId, evaluated: body.evaluated, insufficientHistory: body.insufficientHistory, failed: body.failed, qualified: Array.isArray(body.qualified) ? body.qualified.length : body.qualified }));' "$response_file"
