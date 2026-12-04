@@ -24,6 +24,11 @@ jobs:
         run: |
           test -n "$SCAN_CRON_SECRET"
           test -n "$VERCEL_SCAN_URL"
+          endpoint="${VERCEL_SCAN_URL%/}/api/scan/automated"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
           curl --fail-with-body --silent --show-error --max-time 330 \
-            --request POST "$VERCEL_SCAN_URL" \
-            --header "Authorization: Bearer $SCAN_CRON_SECRET"
+            --request POST "$endpoint" \
+            --header "Authorization: Bearer $SCAN_CRON_SECRET" \
+            --output "$response_file"
+          node -e 'const fs = require("node:fs"); let body; try { body = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { throw new Error("Automated scan response was not valid JSON."); } if (body.status !== "COMPLETE") throw new Error(`Automated scan did not complete: ${body.status ?? "missing status"}.`); console.log(JSON.stringify({ status: body.status, scanId: body.scanId, evaluated: body.evaluated, insufficientHistory: body.insufficientHistory, failed: body.failed, qualified: Array.isArray(body.qualified) ? body.qualified.length : body.qualified }));' "$response_file"
