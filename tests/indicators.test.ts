@@ -45,7 +45,7 @@ describe('Laravel indicator parity', () => {
   it('requires the RSI maximum and RSI above its own 14-value SMA', () => {
     const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 10 + i, high: 11 + i, low: 9 + i, close: 10 + i, volume: 100 }))
     candles[candles.length - 1] = { ...candles.at(-1)!, open: 408, high: 411, low: 407, close: 410, volume: 200 }
-    const out = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 })
+    const out = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true })
     expect(out.rsi14).toBe(100)
     expect(out.qualified).toBe(false)
     expect(out.reasons).toContain('rsi_above_maximum')
@@ -54,14 +54,14 @@ describe('Laravel indicator parity', () => {
   it('qualifies only when RSI is at the maximum and above its RSI SMA', () => {
     const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 101, low: 99, close: 100 + Math.sin(i / 4), volume: i === 399 ? 200 : 100 }))
     // Set deterministic smooth gains/losses, then independently compare the mandatory predicate.
-    const output = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 })
+    const output = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: false })
     expect(output.rsi14).not.toBeNull()
     expect(output.rsiSma14).not.toBeNull()
     expect(output.qualified).toBe((output.rsi14! <= 65) && (output.rsi14! > output.rsiSma14!))
   })
 
   it('requires a green latest closed HA candle with at least a 5% open-to-close increase', () => {
-    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5 }
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true }
     const interval = 14_400_000
     const makeCandles = (increase: number, lastOpen = 100, forming = false): Candle[] => {
       const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({
@@ -85,8 +85,58 @@ describe('Laravel indicator parity', () => {
     expect(evaluate(makeCandles(7.24), { ...settings, minimumHeikinAshiIncrease: 7.25 }).reasons).toContain('heikin_ashi_increase_below_minimum')
   })
 
+  it('requires a previous red or doji HA candle before the latest green HA candle', () => {
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true }
+    const makeCandles = (previousPrice: number, latestPrice: number): Candle[] => {
+      const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 100, low: 100, close: 100, volume: i === 399 ? 200 : 100 }))
+      candles[398] = { ...candles[398]!, open: previousPrice, high: previousPrice, low: previousPrice, close: previousPrice }
+      candles[399] = { ...candles[399]!, open: latestPrice, high: latestPrice, low: latestPrice, close: latestPrice, volume: 200 }
+      return candles
+    }
+    const previousRedLatestGreen = evaluate(makeCandles(90, 100), settings)
+    expect(previousRedLatestGreen.previousHaColor).toBe('red')
+    expect(previousRedLatestGreen.reasons).not.toContain('previous_heikin_ashi_not_red_or_doji')
+    expect(previousRedLatestGreen.reasons).not.toContain('latest_heikin_ashi_not_green')
+
+    const previousDojiLatestGreen = evaluate(makeCandles(100, 105), settings)
+    expect(previousDojiLatestGreen.previousHaColor).toBe('doji')
+    expect(previousDojiLatestGreen.reasons).not.toContain('previous_heikin_ashi_not_red_or_doji')
+    expect(previousDojiLatestGreen.reasons).not.toContain('latest_heikin_ashi_not_green')
+
+    const previousGreenLatestGreen = evaluate(makeCandles(105, 110), settings)
+    expect(previousGreenLatestGreen.previousHaColor).toBe('green')
+    expect(previousGreenLatestGreen.reasons).toContain('previous_heikin_ashi_not_red_or_doji')
+    expect(previousGreenLatestGreen.reasons).not.toContain('latest_heikin_ashi_not_green')
+
+    expect(evaluate(makeCandles(90, 90), settings).reasons).toContain('latest_heikin_ashi_not_green')
+    expect(evaluate(makeCandles(100, 100), settings).reasons).toContain('latest_heikin_ashi_not_green')
+    expect(evaluate(makeCandles(105, 100), settings).reasons).toContain('latest_heikin_ashi_not_green')
+
+    const toggleOff = evaluate(makeCandles(105, 110), { ...settings, requirePreviousHeikinAshiRedOrDoji: false })
+    expect(toggleOff.reasons).not.toContain('previous_heikin_ashi_not_red_or_doji')
+    expect(toggleOff.reasons).not.toContain('latest_heikin_ashi_not_green')
+  })
+
+  it('uses the final two fully closed candle indexes for previous and latest HA colors', () => {
+    const interval = 14_400_000, now = 401 * interval
+    const rows = Array.from({ length: 402 }, (_, i) => [i * interval, '100', '100', '100', '100', '100'])
+    rows[399] = [399 * interval, '90', '90', '90', '90', '100']
+    rows[400] = [400 * interval, '100', '100', '100', '100', '200']
+    // This forming candle would change the pattern if it were included.
+    rows[401] = [401 * interval, '1000', '1000', '1000', '1000', '100']
+    const candles = normalizeClosed(rows, now, 400, interval)
+    const result = evaluate(candles, { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true })
+    expect(candles.at(-2)!.timestamp).toBe(399 * interval)
+    expect(candles.at(-1)!.timestamp).toBe(400 * interval)
+    expect(result.previousHaColor).toBe('red')
+    expect(result.previousHaOpen).toBe(100)
+    expect(result.previousHaClose).toBe(90)
+    expect(result.haOpen).toBe(95)
+    expect(result.haClose).toBe(100)
+  })
+
   it('requires a green HA candle and safely rejects zero or invalid HA opens', () => {
-    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5 }
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 100, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true }
     const candles: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 100, low: 100, close: 100, volume: 100 }))
     // This final candle creates a red HA body despite an absolute-looking move.
     candles[399] = { ...candles[399]!, open: 90, high: 110, low: 90, close: 90, volume: 200 }
@@ -105,7 +155,7 @@ describe('Laravel indicator parity', () => {
   })
 
   it('preserves EMA, volume, RSI, green HA, and 400 candle requirements', () => {
-    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: true, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 }
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: true, rsiMaximum: 65, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true }
     const flat: Candle[] = Array.from({ length: 400 }, (_, i) => ({ timestamp: i, open: 100, high: 100, low: 100, close: 100, volume: 100 }))
     const result = evaluate(flat, settings)
     expect(result.reasons).toContain('ema_100_not_above_ema_200')
@@ -118,7 +168,7 @@ describe('Laravel indicator parity', () => {
   })
 
   it('does not qualify invalid or insufficient close history', () => {
-    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 }
+    const settings = { minimumTurnover: 0, maximumCoinPrice: 10, emaFilterEnabled: false, rsiMaximum: 65, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true }
     const short: Candle[] = Array.from({ length: 20 }, (_, i) => ({ timestamp: i, open: 1, high: 2, low: 1, close: 1 + i / 10, volume: 100 }))
     expect(evaluate(short, settings).qualified).toBe(false)
     const invalid = [...short, { timestamp: 20, open: 0, high: 2, low: 1, close: 1, volume: 200 }]

@@ -20,12 +20,15 @@ export function parseSettings(input: unknown): Settings {
   }
   const emaFilterEnabled = body.emaFilterEnabled ?? true
   if (typeof emaFilterEnabled !== 'boolean') throw new ScanValidationError('Invalid emaFilterEnabled.')
+  const requirePreviousHeikinAshiRedOrDoji = body.requirePreviousHeikinAshiRedOrDoji ?? true
+  if (typeof requirePreviousHeikinAshiRedOrDoji !== 'boolean') throw new ScanValidationError('Invalid requirePreviousHeikinAshiRedOrDoji.')
   return {
     minimumTurnover: readNumber('minimumTurnover', 250_000, 0, 1e15),
     maximumCoinPrice: readNumber('maximumCoinPrice', 10, 0.00000001, 1e12),
     emaFilterEnabled,
     rsiMaximum: readNumber('rsiMaximum', 65, 0, 100),
     minimumHeikinAshiIncrease: readNumber('minimumHeikinAshiIncrease', 5, 0, 1e6),
+    requirePreviousHeikinAshiRedOrDoji,
   }
 }
 

@@ -9,7 +9,7 @@ import { runSequentialBatches, scanStatus } from '../app/utils/batch-runner'
 import { acquireProcessLock, releaseProcessLock } from '../server/utils/process-rate-limit'
 import type { Evaluation } from '../server/utils/indicators'
 
-const settings = { minimumTurnover: 250_000, maximumCoinPrice: 10, emaFilterEnabled: true, rsiMaximum: 65, minimumHeikinAshiIncrease: 5 }
+const settings = { minimumTurnover: 250_000, maximumCoinPrice: 10, emaFilterEnabled: true, rsiMaximum: 65, minimumHeikinAshiIncrease: 5, requirePreviousHeikinAshiRedOrDoji: true }
 const cutoff = Date.now() - 1_000
 const instrument = (symbol: string) => ({ symbol, baseCoin: symbol.replace(/USDT$/, ''), quoteCoin: 'USDT', settleCoin: 'USDT', contractType: 'LinearPerpetual', status: 'Trading' })
 const ticker = (symbol: string) => ({ symbol, lastPrice: '1', turnover24h: '500000' })
@@ -18,7 +18,7 @@ const makeScan = (count = 9): PreparedScan => {
   const symbols = names(count)
   return prepareScan(symbols.map(instrument), symbols.map(ticker), settings, cutoff)
 }
-const evaluation: Evaluation = { ema100: 2, ema200: 1, haOpen: 1, haClose: 2, haIncreasePercent: 100, volume: 3, volumeSma: 2, rsi14: 60, rsiSma14: 55, qualified: true, reasons: [] }
+const evaluation: Evaluation = { ema100: 2, ema200: 1, haOpen: 1, haClose: 2, haIncreasePercent: 100, previousHaOpen: 2, previousHaClose: 1, previousHaColor: 'red', volume: 3, volumeSma: 2, rsi14: 60, rsiSma14: 55, qualified: true, reasons: [] }
 const good = (scan: PreparedScan, symbol: string): SymbolOutcome => ({ symbol, status: 'EVALUATED', result: { ...scan.manifest.find(row => row.symbol === symbol)!, ...evaluation } })
 
 describe('batched scan preparation and validation', () => {
@@ -39,6 +39,12 @@ describe('batched scan preparation and validation', () => {
     for (const value of [-1, Infinity, 'not-a-number']) {
       expect(() => parseSettings({ minimumHeikinAshiIncrease: value })).toThrow('Invalid minimumHeikinAshiIncrease.')
     }
+  })
+
+  it('defaults, accepts, and validates previous Heikin Ashi confirmation', () => {
+    expect(parseSettings({}).requirePreviousHeikinAshiRedOrDoji).toBe(true)
+    expect(parseSettings({ requirePreviousHeikinAshiRedOrDoji: false }).requirePreviousHeikinAshiRedOrDoji).toBe(false)
+    expect(() => parseSettings({ requirePreviousHeikinAshiRedOrDoji: 'false' })).toThrow('Invalid requirePreviousHeikinAshiRedOrDoji.')
   })
 
   it('accepts valid one-character Bybit bases and hashes/counts the same canonical manifest', () => {
@@ -197,7 +203,7 @@ describe('batched scan preparation and validation', () => {
 
 describe('batch evaluation outcomes', () => {
   it('passes the same cutoff and settings snapshot to every symbol in every batch', async () => {
-    const prepared = prepareScan(names(9).map(instrument), names(9).map(ticker), { ...settings, minimumHeikinAshiIncrease: 7.25 }, cutoff), observed: { symbol: string; asOf: number; settings: typeof settings }[] = []
+    const prepared = prepareScan(names(9).map(instrument), names(9).map(ticker), { ...settings, minimumHeikinAshiIncrease: 7.25, requirePreviousHeikinAshiRedOrDoji: false }, cutoff), observed: { symbol: string; asOf: number; settings: typeof settings }[] = []
     const evaluator = async (candidate: { symbol: string }, selected: typeof settings, asOfMs: number) => {
       observed.push({ symbol: candidate.symbol, asOf: asOfMs, settings: selected })
       return evaluation
@@ -205,7 +211,7 @@ describe('batch evaluation outcomes', () => {
     const first = await evaluateBatch(prepared, names(8), evaluator)
     const second = await evaluateBatch(prepared, ['COIN8USDT'], evaluator)
     expect(first).toHaveLength(8); expect(second).toHaveLength(1)
-    expect(observed.every(item => item.asOf === prepared.asOfMs && item.settings === prepared.settingsSnapshot && item.settings.minimumHeikinAshiIncrease === 7.25)).toBe(true)
+    expect(observed.every(item => item.asOf === prepared.asOfMs && item.settings === prepared.settingsSnapshot && item.settings.minimumHeikinAshiIncrease === 7.25 && item.settings.requirePreviousHeikinAshiRedOrDoji === false)).toBe(true)
   })
 
   it('returns insufficient history and retryable/non-retryable failures explicitly', async () => {

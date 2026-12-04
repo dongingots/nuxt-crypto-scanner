@@ -7,6 +7,13 @@ describe('strategy settings persistence', () => {
     expect(restoreStoredSettings({}).minimumHeikinAshiIncrease).toBe(5)
   })
 
+  it('defaults previous Heikin Ashi confirmation to on and restores its persisted value', () => {
+    expect(DEFAULT_SETTINGS.requirePreviousHeikinAshiRedOrDoji).toBe(true)
+    expect(restoreStoredSettings({}).requirePreviousHeikinAshiRedOrDoji).toBe(true)
+    expect(restoreStoredSettings({ requirePreviousHeikinAshiRedOrDoji: false }).requirePreviousHeikinAshiRedOrDoji).toBe(false)
+    expect(restoreStoredSettings({ requirePreviousHeikinAshiRedOrDoji: 'false' }).requirePreviousHeikinAshiRedOrDoji).toBe(true)
+  })
+
   it('restores a persisted custom Heikin Ashi increase threshold', () => {
     const stored = JSON.parse(JSON.stringify({ ...DEFAULT_SETTINGS, minimumHeikinAshiIncrease: 7.25 }))
     expect(restoreStoredSettings(stored).minimumHeikinAshiIncrease).toBe(7.25)

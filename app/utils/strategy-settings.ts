@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: Settings = {
   emaFilterEnabled: true,
   rsiMaximum: 65,
   minimumHeikinAshiIncrease: 5,
+  requirePreviousHeikinAshiRedOrDoji: true,
 }
 
 export function restoreStoredSettings(input: unknown): Settings {
@@ -21,5 +22,6 @@ export function restoreStoredSettings(input: unknown): Settings {
     emaFilterEnabled: typeof stored.emaFilterEnabled === 'boolean' ? stored.emaFilterEnabled : DEFAULT_SETTINGS.emaFilterEnabled,
     rsiMaximum: readNumber('rsiMaximum', 0, 100),
     minimumHeikinAshiIncrease: readNumber('minimumHeikinAshiIncrease', 0, 1e6),
+    requirePreviousHeikinAshiRedOrDoji: typeof stored.requirePreviousHeikinAshiRedOrDoji === 'boolean' ? stored.requirePreviousHeikinAshiRedOrDoji : DEFAULT_SETTINGS.requirePreviousHeikinAshiRedOrDoji,
   }
 }

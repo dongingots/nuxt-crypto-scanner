@@ -20,6 +20,9 @@ type Result = {
   haOpen: number | null;
   haClose: number | null;
   haIncreasePercent: number | null;
+  previousHaOpen: number | null;
+  previousHaClose: number | null;
+  previousHaColor: "red" | "doji" | "green" | null;
   volume: number | null;
   volumeSma: number | null;
   rsi14: number | null;
@@ -93,6 +96,9 @@ const results = computed(() =>
         haOpen: null,
         haClose: null,
         haIncreasePercent: null,
+        previousHaOpen: null,
+        previousHaClose: null,
+        previousHaColor: null,
         volume: null,
         volumeSma: null,
         rsi14: null,
@@ -294,6 +300,7 @@ const shortReason = (reason: string) =>
     ({
       ema_100_not_above_ema_200: "EMA 100 below EMA 200",
       latest_heikin_ashi_not_green: "Heikin Ashi candle red",
+      previous_heikin_ashi_not_red_or_doji: "Previous HA candle green",
       volume_not_above_sma: "Volume below SMA 20",
       heikin_ashi_increase_below_minimum: "HA increase below minimum",
       rsi_above_maximum: "RSI above maximum",
@@ -436,6 +443,27 @@ const activeSettings = computed(
               >Latest closed green Heikin Ashi candle</span
             ></label
           >
+          <div
+            class="flex items-center justify-between border-t border-white/[.06] pt-4"
+          >
+            <div>
+              <div class="text-xs text-slate-300">Require Previous Heikin Ashi Candle to be Red or Doji</div>
+              <div class="mt-1 text-[10px] text-slate-600">Previous closed 4H candle confirms the latest green candle</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="settings.requirePreviousHeikinAshiRedOrDoji"
+              @click="settings.requirePreviousHeikinAshiRedOrDoji = !settings.requirePreviousHeikinAshiRedOrDoji"
+              class="relative h-6 w-11 rounded-full transition"
+              :class="settings.requirePreviousHeikinAshiRedOrDoji ? 'bg-emerald-500' : 'bg-slate-700'"
+            >
+              <span
+                class="absolute top-1 h-4 w-4 rounded-full bg-white transition"
+                :class="settings.requirePreviousHeikinAshiRedOrDoji ? 'left-6' : 'left-1'"
+              ></span>
+            </button>
+          </div>
           <label class="block border-t border-white/[.06] pt-4"
             ><span class="mb-2 flex justify-between text-xs text-slate-300"
               >RSI (14) Maximum · 4H
@@ -643,6 +671,9 @@ const activeSettings = computed(
             <b class="font-mono font-medium text-slate-300"
               >{{ activeSettings.minimumHeikinAshiIncrease }}%</b
             ></span
+          ><span
+            >Previous HA
+            <b class="font-medium text-slate-300">{{ activeSettings.requirePreviousHeikinAshiRedOrDoji ? "RED / DOJI" : "Any color" }}</b></span
           ><span
             >RSI max
             <b class="font-mono font-medium text-slate-300">{{
