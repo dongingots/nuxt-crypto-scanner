@@ -3,6 +3,7 @@ import { acquireProcessLock, releaseProcessLock } from './process-rate-limit'
 import type { Settings } from './indicators'
 
 const completedTriggers = new Map<string, number>()
+const completedNotifications = new Map<string, { completedAt: number; response: Record<string, unknown> }>()
 
 export function acquireAutomatedTrigger(key: string, nowMs = Date.now(), retentionMs = 14_400_000) {
   for (const [storedKey, completedAt] of completedTriggers) if (nowMs - completedAt >= retentionMs) completedTriggers.delete(storedKey)
@@ -15,6 +16,26 @@ export function completeAutomatedTrigger(key: string, nowMs = Date.now()) {
 }
 
 export function releaseAutomatedTrigger(key: string) { releaseProcessLock(key) }
+
+export function getCompletedAutomatedNotification(scanId: string, nowMs = Date.now(), retentionMs = 86_400_000) {
+  for (const [storedScanId, completed] of completedNotifications) {
+    if (nowMs - completed.completedAt >= retentionMs) completedNotifications.delete(storedScanId)
+  }
+  return completedNotifications.get(scanId)?.response
+}
+
+export function acquireAutomatedNotification(scanId: string) {
+  return acquireProcessLock(`automated-notification:${scanId}`)
+}
+
+export function completeAutomatedNotification(scanId: string, response: Record<string, unknown>, nowMs = Date.now()) {
+  completedNotifications.set(scanId, { completedAt: nowMs, response })
+  releaseProcessLock(`automated-notification:${scanId}`)
+}
+
+export function releaseAutomatedNotification(scanId: string) {
+  releaseProcessLock(`automated-notification:${scanId}`)
+}
 
 export interface AutomatedScanResult {
   status: 'COMPLETE' | 'INCOMPLETE'

@@ -2,6 +2,7 @@ node_modules/
 .nuxt/
 .nuxt-build/
 .output/
+.output.epperm-investigation-*/
 .data/
 .vercel/
 .env
