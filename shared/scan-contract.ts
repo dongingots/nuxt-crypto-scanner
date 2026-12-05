@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { activeUsdtPerpetualInstruments, calculateMarketStages, type InstrumentRecord, type MarketCandidate, type TickerRecord } from '../server/utils/market-universe'
 import type { Settings } from '../server/utils/indicators'
+import { DEFAULT_STRATEGY_SETTINGS } from '../app/utils/strategy-config'
 import { BATCH_SIZE, MAX_MANIFEST_SYMBOLS, type PreparedScan, type SymbolOutcome } from '../app/utils/scan-types'
 import { formatSymbolIssues, inspectDuplicateSourceSymbols, inspectManifestSymbols } from './symbol-validation'
 export { BATCH_SIZE, MAX_MANIFEST_SYMBOLS }
@@ -13,21 +14,21 @@ export class ScanValidationError extends Error {
 export function parseSettings(input: unknown): Settings {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ScanValidationError('Strategy settings are required.')
   const body = input as Record<string, unknown>
-  const readNumber = (key: string, fallback: number, min: number, max: number) => {
-    const value = Number(body[key] ?? fallback)
+  const readNumber = (key: keyof Settings, min: number, max: number) => {
+    const value = Number(body[key] ?? DEFAULT_STRATEGY_SETTINGS[key])
     if (!Number.isFinite(value) || value < min || value > max) throw new ScanValidationError(`Invalid ${key}.`)
     return value
   }
-  const emaFilterEnabled = body.emaFilterEnabled ?? true
+  const emaFilterEnabled = body.emaFilterEnabled ?? DEFAULT_STRATEGY_SETTINGS.emaFilterEnabled
   if (typeof emaFilterEnabled !== 'boolean') throw new ScanValidationError('Invalid emaFilterEnabled.')
-  const requirePreviousHeikinAshiRedOrDoji = body.requirePreviousHeikinAshiRedOrDoji ?? true
+  const requirePreviousHeikinAshiRedOrDoji = body.requirePreviousHeikinAshiRedOrDoji ?? DEFAULT_STRATEGY_SETTINGS.requirePreviousHeikinAshiRedOrDoji
   if (typeof requirePreviousHeikinAshiRedOrDoji !== 'boolean') throw new ScanValidationError('Invalid requirePreviousHeikinAshiRedOrDoji.')
   return {
-    minimumTurnover: readNumber('minimumTurnover', 250_000, 0, 1e15),
-    maximumCoinPrice: readNumber('maximumCoinPrice', 10, 0.00000001, 1e12),
+    minimumTurnover: readNumber('minimumTurnover', 0, 1e15),
+    maximumCoinPrice: readNumber('maximumCoinPrice', 0.00000001, 1e12),
     emaFilterEnabled,
-    rsiMaximum: readNumber('rsiMaximum', 65, 0, 100),
-    minimumHeikinAshiIncrease: readNumber('minimumHeikinAshiIncrease', 5, 0, 1e6),
+    rsiMaximum: readNumber('rsiMaximum', 0, 100),
+    minimumHeikinAshiIncrease: readNumber('minimumHeikinAshiIncrease', 0, 1e6),
     requirePreviousHeikinAshiRedOrDoji,
   }
 }

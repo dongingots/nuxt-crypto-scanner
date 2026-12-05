@@ -2,7 +2,7 @@
 import type { Settings } from "../../server/utils/indicators";
 import type { PreparedScan, SymbolOutcome } from "../utils/scan-types";
 import { runSequentialBatches, scanStatus } from "../utils/batch-runner";
-import { DEFAULT_SETTINGS, restoreStoredSettings } from "../utils/strategy-settings";
+import { DEFAULT_SETTINGS, restoreStoredSettings, serializeStoredSettings } from "../utils/strategy-settings";
 import {
   formatSymbolIssues,
   inspectManifestSymbols,
@@ -51,10 +51,16 @@ const active = ref<ScanState | null>(null),
   busy = ref(false),
   error = ref(""),
   filter = ref<"all" | "qualified" | "rejected">("all");
-const storageKey = "bybit-scanner-settings-v1";
+const storageKey = "bybit-scanner-settings-v2";
+const legacyStorageKey = "bybit-scanner-settings-v1";
+const saveDefaultsAvailable = import.meta.dev;
+const savingDefaults = ref(false);
+const defaultsSaveMessage = ref("");
+const suppressSettingsPersistence = ref(false);
 onMounted(() => {
   try {
-    Object.assign(settings, restoreStoredSettings(JSON.parse(localStorage.getItem(storageKey) || "{}")));
+    const persisted = localStorage.getItem(storageKey) ?? localStorage.getItem(legacyStorageKey);
+    Object.assign(settings, restoreStoredSettings(JSON.parse(persisted || "{}")));
   } catch {
     Object.assign(settings, defaults);
   }
@@ -62,8 +68,8 @@ onMounted(() => {
 watch(
   settings,
   (value) => {
-    if (import.meta.client)
-      localStorage.setItem(storageKey, JSON.stringify(value));
+    if (import.meta.client && !suppressSettingsPersistence.value)
+      localStorage.setItem(storageKey, JSON.stringify(serializeStoredSettings(value)));
   },
   { deep: true },
 );
@@ -147,6 +153,35 @@ const marketTime = computed(() =>
 );
 function resetSettings() {
   Object.assign(settings, defaults);
+}
+async function saveAsDefaultStrategy() {
+  if (!saveDefaultsAvailable || savingDefaults.value) return;
+  const confirmed = window.confirm(
+    "Save these settings as the shared strategy defaults? After you commit and push the change to main and it deploys successfully, the automated scanner will use these defaults. Existing scans keep their starting settings.",
+  );
+  if (!confirmed) return;
+  savingDefaults.value = true;
+  defaultsSaveMessage.value = "";
+  try {
+    const saved = await $fetch<{ settings: Settings; version: number; changed: boolean }>(
+      "/api/dev/strategy-defaults",
+      { method: "POST", body: { ...settings } },
+    );
+    suppressSettingsPersistence.value = true;
+    Object.assign(settings, saved.settings);
+    localStorage.removeItem(storageKey);
+    localStorage.removeItem(legacyStorageKey);
+    defaultsSaveMessage.value = saved.changed
+      ? `Shared defaults saved (version ${saved.version}). Reloading with the new defaults…`
+      : "These values already match the shared defaults. Reloading…";
+    window.setTimeout(() => window.location.reload(), 500);
+  } catch (saveError) {
+    defaultsSaveMessage.value = saveError instanceof Error
+      ? `Could not save defaults: ${saveError.message}`
+      : "Could not save shared defaults.";
+  } finally {
+    savingDefaults.value = false;
+  }
 }
 function validatePrepared(scan: PreparedScan, settingsSnapshot: Settings) {
   if (
@@ -480,12 +515,26 @@ const activeSettings = computed(
             ></label
           >
           <button
+           style="display: none;"
             type="button"
             @click="resetSettings"
             class="w-full rounded-lg border border-white/[.09] py-2.5 text-xs text-slate-400 transition hover:border-white/20 hover:text-white"
           >
             Reset to defaults
           </button>
+          <template v-if="saveDefaultsAvailable">
+            <button
+              type="button"
+              :disabled="savingDefaults"
+              @click="saveAsDefaultStrategy"
+              class="w-full rounded-lg border border-emerald-500/30 py-2.5 text-xs text-emerald-200 transition hover:border-emerald-400/60 hover:text-white disabled:cursor-wait disabled:opacity-60"
+            >
+              {{ savingDefaults ? "Saving shared defaults…" : "Save as Default Strategy" }}
+            </button>
+            <p v-if="defaultsSaveMessage" role="status" class="text-[10px] leading-relaxed text-slate-400">
+              {{ defaultsSaveMessage }}
+            </p>
+          </template>
         </div>
         <div
           class="mt-5 rounded-lg bg-black/20 px-3 py-2.5 text-[10px] leading-relaxed text-slate-600"

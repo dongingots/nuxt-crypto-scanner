@@ -1,5 +1,6 @@
 export interface Candle { timestamp: number; open: number; high: number; low: number; close: number; volume: number }
-export interface Settings { minimumTurnover: number; maximumCoinPrice: number; emaFilterEnabled: boolean; rsiMaximum: number; minimumHeikinAshiIncrease: number; requirePreviousHeikinAshiRedOrDoji: boolean }
+import type { StrategySettings } from '../../app/utils/strategy-config'
+export type Settings = StrategySettings
 export interface Evaluation {
   ema100: number | null; ema200: number | null; haOpen: number | null; haClose: number | null
   haIncreasePercent: number | null
